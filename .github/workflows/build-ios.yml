@@ -11,7 +11,9 @@ on:
         description: Rebuild this revision
 permissions:
   contents: write
-concurrency: ios-release
+concurrency:
+  group: ios-release
+  cancel-in-progress: true
 jobs:
   device:
     runs-on: macos-15
@@ -44,6 +46,16 @@ jobs:
           command -v xcodegen || brew install xcodegen
           npm ci
           npx --no-install tauri ios init
+          project=$(find src-tauri/gen/apple -name project.pbxproj | head -1)
+          python3 - "$project" <<'PY'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          data = path.read_text()
+          # Applied to all configurations so Xcode links the SDK zlib used by libssh.
+          data = data.replace("buildSettings = {", 'buildSettings = {\n\t\t\t\t"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lz");')
+          path.write_text(data)
+          PY
           generated_plist=$(find src-tauri/gen/apple -name Info.plist -path '*_iOS/*' | head -1)
           test -f "$generated_plist"
           plutil -replace NSLocalNetworkUsageDescription -string 'Connect to your selected LG TV to manage apps and transfer files.' "$generated_plist"
