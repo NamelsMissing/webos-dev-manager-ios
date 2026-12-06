@@ -324,11 +324,10 @@ export class DeviceEditorComponent implements OnInit {
                 return;
             }
         }
-        if (os.type() == 'android') {
+        if (['android', 'ios'].includes(os.type())) {
             const keyInfo = await this.deviceManager.verifyLocalPrivateKey(file, passphrase);
             const newFile = await this.deviceManager.sshKeyPath(`id_file_${keyInfo.sha1.replaceAll(':', '').substring(0, 8)}`);
-            console.log(keyInfo, newFile);
-            await this.localFiles.copy(file, newFile).catch(e => console.error(e));
+            await this.localFiles.copy(file, newFile);
             file = newFile;
         }
         this.formGroup.controls.sshAuth.controls.value.setValue(new OpenSshLocalKeyValue(file, passphrase));
