@@ -33,6 +33,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if ! gh release view "$tag" >/dev/null 2>&1; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.version.outputs.build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios-arm64-rust-1.94
+      - if: steps.version.outputs.build
         run: |
           xcodebuild -version
           rustup toolchain install 1.94.0 --profile minimal --target aarch64-apple-ios
@@ -40,6 +44,9 @@ jobs:
           command -v xcodegen || brew install xcodegen
           npm ci
           npx --no-install tauri ios init
+          generated_plist=$(find src-tauri/gen/apple -name Info.plist -path '*_iOS/*' | head -1)
+          test -f "$generated_plist"
+          plutil -replace NSLocalNetworkUsageDescription -string 'Connect to your selected LG TV to manage apps and transfer files.' "$generated_plist"
           npx --no-install tauri ios build --no-sign --archive-only --features vendored-openssl
       - if: steps.version.outputs.build
         env:
