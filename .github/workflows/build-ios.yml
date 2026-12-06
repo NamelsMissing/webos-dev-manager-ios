@@ -1,0 +1,87 @@
+name: Build iOS
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-ios.yml']
+  workflow_dispatch:
+    inputs:
+      force:
+        type: boolean
+        default: false
+        description: Rebuild this revision
+permissions:
+  contents: write
+concurrency: ios-release
+jobs:
+  device:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="ios-$version-${GITHUB_SHA:0:8}"
+          if [[ "$FORCE" == true ]]; then tag="$tag-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if ! gh release view "$tag" >/dev/null 2>&1; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.build
+        run: |
+          xcodebuild -version
+          rustup toolchain install 1.94.0 --profile minimal --target aarch64-apple-ios
+          rustup override set 1.94.0
+          command -v xcodegen || brew install xcodegen
+          npm ci
+          npx --no-install tauri ios init
+          npx --no-install tauri ios build --no-sign --archive-only --features vendored-openssl
+      - if: steps.version.outputs.build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          app=$(find src-tauri/gen/apple -path '*.xcarchive/Products/Applications/*.app' -type d | head -1)
+          test -d "$app"
+          mkdir Payload
+          ditto "$app" "Payload/$(basename "$app")"
+          ipa="webOS-Dev-Manager-iOS-$VERSION.ipa"
+          ditto -c -k --keepParent Payload "$ipa"
+          unzip -tq "$ipa"
+          mkdir verify
+          unzip -q "$ipa" -d verify
+          bundle=(verify/Payload/*.app)
+          test "${#bundle[@]}" = 1
+          plist="$bundle/Info.plist"
+          plutil -lint "$plist"
+          field() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
+          test "$(field CFBundleIdentifier)" = org.webosbrew.devman.ios
+          test "$(field CFBundleShortVersionString)" = "$VERSION"
+          test "$(field CFBundleSupportedPlatforms:0)" = iPhoneOS
+          test -n "$(field NSLocalNetworkUsageDescription)"
+          field CFBundleIcons
+          test -s "$bundle/Assets.car"
+          exe="$bundle/$(field CFBundleExecutable)"
+          test -x "$exe"
+          file "$exe" | grep Mach-O
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q Mach-O; then
+              test "$(lipo -archs "$binary")" = arm64
+              xcrun vtool -show-build "$binary" | grep -E 'platform +IOS$'
+              otool -L "$binary"
+            fi
+          done < <(find "$bundle" -type f -print0)
+          codesign -dv --verbose=4 "$bundle" >signature.txt 2>&1 || grep -q 'not signed at all' signature.txt
+          cat signature.txt
+          shasum -a 256 "$ipa" | tee SHA256SUMS
+          size=$(stat -f %z "$ipa")
+          printf 'Upstream: %s\nPort: %s\nMinimum iOS: %s\nBytes: %s\n' "$(cat ios-upstream.txt)" "$GITHUB_SHA" "$(field MinimumOSVersion)" "$size" >release.txt
+          cat SHA256SUMS signature.txt >>release.txt
+          gh release create "$TAG" "$ipa" SHA256SUMS signature.txt --target "$GITHUB_SHA" --notes-file release.txt
