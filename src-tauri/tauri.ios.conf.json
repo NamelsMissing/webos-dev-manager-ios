@@ -1,0 +1,13 @@
+{
+  "identifier": "org.webosbrew.devman.ios",
+  "build": {
+    "features": [
+      "vendored-openssl"
+    ]
+  },
+  "bundle": {
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    }
+  }
+}
